@@ -28,6 +28,7 @@
  */
 
 import { RelaySession } from "./relay.js";
+import { enforceRelayCachePolicy } from "./cache-control.js";
 
 export const AGENT_PATH = "/agent";
 
@@ -45,7 +46,10 @@ export class RelayDO {
 
     if (url.pathname === AGENT_PATH) {
       if (request.headers.get("Upgrade") !== "websocket") {
-        return new Response("expected a websocket", { status: 426 });
+        return new Response("expected a websocket", {
+          status: 426,
+          headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        });
       }
       const [client, server] = Object.values(new WebSocketPair());
       server.accept();
@@ -56,7 +60,7 @@ export class RelayDO {
     if (!this.session.hasLiveAgent()) {
       return new Response(
         "CC GUI 桌面端未连接到中继。请在电脑上打开 CC GUI → 设置 → 远程访问 → 外网访问，启动中转。",
-        { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+        { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } },
       );
     }
 
@@ -101,7 +105,10 @@ export class RelayDO {
     const body = await this._readBodyWithCap(request);
     if (body === null) {
       // A huge request body must not pin DO memory: reject before tunneling.
-      return new Response("request body too large", { status: 413 });
+      return new Response("request body too large", {
+        status: 413,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
     }
     const headers = filterWorkerHeaders(request.headers);
 
@@ -163,9 +170,12 @@ export class RelayDO {
       // A corrupt head frame must not crash the Worker: settle the stream and
       // answer 502 instead of letting new Response() throw.
       pending.cancel();
-      return new Response("relay stream closed with an invalid head", { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } });
+      return new Response("relay stream closed with an invalid head", {
+        status: 502,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
     }
-    return new Response(stream, { status, headers: safeHeaders });
+    return new Response(stream, { status, headers: enforceRelayCachePolicy(safeHeaders) });
   }
 
   /** Live socket (the app's /ws): frames travel both ways, unframed. */
@@ -229,12 +239,16 @@ export { RelayDO as Relay };
 export default {
   async fetch(request, env) {
     const key = env.RELAY_KEY;
-    if (!key) return new Response("relay key is not configured", { status: 500 });
+    if (!key) return new Response("relay key is not configured", { status: 500, headers: { "cache-control": "no-store" } });
     const url = new URL(request.url);
 
     // 1. The desktop's own connection: /agent?key=<secret>.
     if (url.pathname === AGENT_PATH) {
-      if (url.searchParams.get("key") !== key) return new Response("forbidden", { status: 403 });
+      if (url.searchParams.get("key") !== key)
+        return new Response("forbidden", {
+          status: 403,
+          headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        });
       return env.RELAY.get(env.RELAY.idFromName(key)).fetch(request);
     }
 

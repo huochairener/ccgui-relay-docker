@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { RelaySession } from "./relay.js";
+import { enforceRelayCachePolicy } from "./cache-control.js";
 
 const SERVER_MESSAGE = "CC GUI 桌面端未连接到中继。请在电脑上打开 CC GUI → 设置 → 远程访问 → 外网访问，启动中转。";
 
@@ -201,7 +202,7 @@ export function startServer(options) {
       if (!res.headersSent && res.writable) {
         try {
           const tooLarge = e instanceof Error && e.message === "request body too large";
-          res.writeHead(tooLarge ? 413 : 502, { "content-type": "text/plain; charset=utf-8" });
+          res.writeHead(tooLarge ? 413 : 502, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
           res.end(tooLarge ? "request body too large" : "relay request aborted");
         } catch {}
       } else {
@@ -219,7 +220,7 @@ export function startServer(options) {
     //    hop replied (the relay, or an edge in front of it) and works as an
     //    edge health-check target.
     if (url.pathname === "/healthz") {
-      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
       res.end(
         JSON.stringify({
           ok: true,
@@ -235,14 +236,14 @@ export function startServer(options) {
     if (url.pathname === "/agent") {
       if (url.searchParams.get("key") !== relayKey) {
         log.warn("agent rejected: wrong key", { ip: req.socket.remoteAddress });
-        res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+        res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         res.end("forbidden");
         return;
       }
       // A WebSocket upgrade on /agent reaches the http.Server "upgrade" event,
       // not this request handler — a plain GET here means the client never
       // asked for an upgrade.
-      res.writeHead(426, { "content-type": "text/plain; charset=utf-8" });
+      res.writeHead(426, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       res.end("expected a websocket");
       return;
     }
@@ -252,7 +253,7 @@ export function startServer(options) {
     //    holds no policy beyond "is there a desktop attached".
     if (!session.hasLiveAgent()) {
       log.warn("phone request without a live desktop", { method: req.method, path: url.pathname, ip: req.socket.remoteAddress });
-      res.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
+      res.writeHead(503, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       res.end(SERVER_MESSAGE);
       return;
     }
@@ -332,7 +333,7 @@ export function startServer(options) {
           if (!headWritten && !resEnded) {
             headWritten = true;
             try {
-              res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+              res.writeHead(502, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
             } catch {}
           }
           try {
@@ -363,7 +364,7 @@ export function startServer(options) {
         if (!headWritten && !resEnded) {
           headWritten = true;
           try {
-            res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+            res.writeHead(502, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
           } catch {}
         }
         endRes();
@@ -388,7 +389,7 @@ export function startServer(options) {
       if (!headWritten && !resEnded) {
         headWritten = true;
         try {
-          res.writeHead(504, { "content-type": "text/plain; charset=utf-8" });
+          res.writeHead(504, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
           res.write("desktop did not respond within the head timeout");
         } catch {}
         for (const chunk of pendingChunks.splice(0)) res.write(chunk);
@@ -423,10 +424,10 @@ export function startServer(options) {
     if (!headWritten && !resEnded) {
       headWritten = true;
       try {
-        res.writeHead(validStatus ? status : 502, validStatus ? safeHeaders : { "content-type": "text/plain; charset=utf-8" });
+        res.writeHead(validStatus ? status : 502, validStatus ? enforceRelayCachePolicy(safeHeaders) : { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       } catch {
         try {
-          res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+          res.writeHead(502, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
         } catch {}
       }
     }
@@ -444,7 +445,7 @@ export function startServer(options) {
     const url = new URL(req.url, "http://relay.local");
     if (url.pathname === "/agent") {
       if (url.searchParams.get("key") !== relayKey) {
-        socket.write("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
+        socket.write("HTTP/1.1 403 Forbidden\r\ncache-control: no-store\r\nconnection: close\r\n\r\n");
         socket.destroy();
         return;
       }
@@ -466,7 +467,7 @@ export function startServer(options) {
     // Phone WebSocket tunnel: same contract as the Worker's tunnelSocket.
     if (!session.hasLiveAgent()) {
       log.warn("phone websocket without a live desktop", { path: url.pathname, ip: req.socket.remoteAddress });
-      socket.write("HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n");
+      socket.write("HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain; charset=utf-8\r\ncache-control: no-store\r\nconnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
